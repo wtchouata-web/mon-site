@@ -11,7 +11,7 @@ import jwt from "jsonwebtoken";
 import bcrypt from "bcryptjs";
 import { db } from "./src/db/index.js";
 import * as schema from "./src/db/schema.js";
-import { eq, desc } from "drizzle-orm";
+import { eq, desc, inArray } from "drizzle-orm";
 import { PaymentService } from "./src/payment/services/PaymentService.js";
 import { WebhookHandler } from "./src/payment/webhooks/WebhookHandler.js";
 import { PaymentValidator } from "./src/payment/validators/paymentValidator.js";
@@ -151,62 +151,49 @@ async function startServer() {
     console.error("=================================\n");
   }
 
-  // Ensure default administrator accounts are initialized in PostgreSQL
+  // Ensure default administrator account (admin@roseamour.com) is initialized in PostgreSQL
+  // and obsolete admins (cybertest611@gmail.com, admin@roseamour.cm) are purged.
   try {
-    const adminAccounts = [
-      {
-        id: "admin_main",
-        email: "cybertest611@gmail.com",
-        name: "Administrateur Principal",
-        passwordRaw: "Wilfried11",
-        role: "admin",
-        phone: "+237659228516"
-      },
-      {
+    const targetAdminEmail = "admin@roseamour.com";
+    const targetPasswordRaw = "wilfried11";
+
+    // Delete obsolete admin accounts from PostgreSQL
+    await db.delete(schema.users).where(inArray(schema.users.email, ["cybertest611@gmail.com", "admin@roseamour.cm"]));
+    console.log("[Rose Amour Admin Init] Purge des anciens comptes administrateurs effectuée (cybertest611@gmail.com, admin@roseamour.cm).");
+
+    const hashed = await bcrypt.hash(targetPasswordRaw, 10);
+    const existing = await db.select().from(schema.users).where(eq(schema.users.email, targetAdminEmail));
+
+    if (existing.length === 0) {
+      await db.insert(schema.users).values({
         id: "admin_roseamour",
-        email: "admin@roseamour.cm",
+        email: targetAdminEmail,
         name: "Administrateur",
-        passwordRaw: "Admin@2026",
         role: "ADMIN",
-        phone: "+237600000000"
-      }
-    ];
-
-    for (const adminData of adminAccounts) {
-      const existing = await db.select().from(schema.users).where(eq(schema.users.email, adminData.email));
-      const hashed = await bcrypt.hash(adminData.passwordRaw, 10);
-
-      if (existing.length === 0) {
-        await db.insert(schema.users).values({
-          id: adminData.id,
-          email: adminData.email,
-          name: adminData.name,
-          role: adminData.role,
-          whatsappNumber: adminData.phone,
-          avatarUrl: "https://images.unsplash.com/photo-1535713875002-d1d0cf377fde?auto=format&fit=crop&w=150&q=80",
-          city: "Yaoundé",
-          gender: "Homme",
+        whatsappNumber: "+237600000000",
+        avatarUrl: "https://images.unsplash.com/photo-1535713875002-d1d0cf377fde?auto=format&fit=crop&w=150&q=80",
+        city: "Yaoundé",
+        gender: "Homme",
+        password: hashed,
+        isVerified: true,
+        createdAt: new Date(),
+        updatedAt: new Date()
+      });
+      console.log(`[Rose Amour Admin Init] Administrateur unique "${targetAdminEmail}" créé avec succès (mot de passe hashé avec bcrypt).`);
+    } else {
+      const isMatch = await bcrypt.compare(targetPasswordRaw, existing[0].password || "");
+      if (!isMatch || (existing[0].role !== "ADMIN" && existing[0].role !== "admin") || !existing[0].isVerified) {
+        await db.update(schema.users).set({
           password: hashed,
+          role: "ADMIN",
           isVerified: true,
-          createdAt: new Date(),
           updatedAt: new Date()
-        });
-        console.log(`[Rose Amour Admin Init] Compte Administrateur "${adminData.email}" initialisé dans PostgreSQL avec le mot de passe hashé.`);
-      } else {
-        const isMatch = await bcrypt.compare(adminData.passwordRaw, existing[0].password || "");
-        if (!isMatch || (existing[0].role !== "admin" && existing[0].role !== "ADMIN") || !existing[0].isVerified) {
-          await db.update(schema.users).set({
-            password: hashed,
-            role: adminData.role,
-            isVerified: true,
-            updatedAt: new Date()
-          }).where(eq(schema.users.email, adminData.email));
-          console.log(`[Rose Amour Admin Init] Identifiants administrateur "${adminData.email}" synchronisés et sécurisés dans PostgreSQL.`);
-        }
+        }).where(eq(schema.users.email, targetAdminEmail));
+        console.log(`[Rose Amour Admin Init] Identifiants et privilèges de l'administrateur "${targetAdminEmail}" synchronisés.`);
       }
     }
   } catch (e: any) {
-    console.error("[Rose Amour Admin Init] Erreur lors de l'initialisation des administrateurs:", e?.message || e);
+    console.error("[Rose Amour Admin Init] Erreur lors de l'initialisation de l'administrateur:", e?.message || e);
   }
 
   // 4. Secure Headers with Helmet
@@ -432,6 +419,31 @@ async function startServer() {
     }
   });
 
+  // Diagnostic Endpoint: GET /api/admin/debug/login
+  app.get("/api/admin/debug/login", async (req, res) => {
+    try {
+      console.log("[Rose Amour Audit] Diagnostic GET /api/admin/debug/login exécuté");
+      const allUsers = await db.select().from(schema.users);
+      const adminUsers = allUsers.filter(u => String(u.role).toLowerCase() === "admin");
+
+      res.json({
+        admins: adminUsers.map(u => ({
+          email: u.email,
+          role: u.role,
+          verified: Boolean(u.isVerified)
+        })),
+        adminCount: adminUsers.length,
+        database: "connected"
+      });
+    } catch (err: any) {
+      console.error("[Rose Amour Audit] Erreur diagnostic debug/login:", err?.message || err);
+      res.status(500).json({
+        error: "Erreur lors de la lecture des administrateurs dans PostgreSQL",
+        database: "failed"
+      });
+    }
+  });
+
   // Diagnostic Endpoint: Secure Admin Debug (GET /api/admin/debug/users)
   app.get("/api/admin/debug/users", async (req, res) => {
     try {
@@ -456,38 +468,50 @@ async function startServer() {
     }
   });
 
-  // API Route: Secure Login (Returns JWT with full Audit Logs)
+  // API Route: Secure Login (Returns JWT with detailed Audit Logs)
   app.post("/api/login", async (req, res, next) => {
     try {
+      console.log("==================================================");
+      console.log("[LOGIN START] Tentative d'authentification reçue");
       const { email, password } = req.body;
       if (!email || !password) {
-        console.warn("[Rose Amour Admin Login Audit] ÉCHEC : E-mail ou mot de passe absent.");
+        console.warn("[LOGIN FAILURE] Échoué : Identifiants manquants dans le corps de la requête.");
         return res.status(400).json({ error: "Identifiants de connexion requis." });
       }
 
+      console.log(`- email reçu: "${email}"`);
       const emailNormalized = String(email).toLowerCase().trim();
-      console.log(`[Rose Amour Admin Login Audit] Étape 1 : Tentative de connexion pour l'adresse "${emailNormalized}"`);
+      console.log(`- email normalisé: "${emailNormalized}"`);
 
-      console.log(`[Rose Amour Admin Login Audit] Étape 2 : Exécution de la requête SQL PostgreSQL dans la table 'users'...`);
+      console.log(`- recherche SQL de l'utilisateur dans la table 'users'...`);
       const usersFound = await db.select().from(schema.users).where(eq(schema.users.email, emailNormalized));
       const found = usersFound[0];
 
       if (!found) {
-        console.warn(`[Rose Amour Admin Login Audit] Étape 3 : ÉCHEC -> Aucun utilisateur trouvé en base de données pour "${emailNormalized}"`);
+        console.warn(`[LOGIN FAILURE] Échoué : Utilisateur introuvable pour "${emailNormalized}"`);
+        console.log("==================================================");
         return res.status(401).json({ error: "Identifiants incorrects." });
       }
 
-      console.log(`[Rose Amour Admin Login Audit] Étape 3 : SUCCÈS -> Utilisateur trouvé. ID: "${found.id}", Nom: "${found.name}", Rôle: "${found.role}", Vérifié: ${found.isVerified}`);
+      console.log(`- utilisateur trouvé: ID="${found.id}", Nom="${found.name}"`);
+      console.log(`- rôle: "${found.role}"`);
 
-      console.log(`[Rose Amour Admin Login Audit] Étape 4 : Comparaison du mot de passe fourni avec le hash hashé via bcrypt.compare()...`);
+      // Vérification du statut de vérification du compte
+      if (!found.isVerified && String(found.role).toLowerCase() !== "admin") {
+        console.warn(`[LOGIN FAILURE] Échoué : Compte non vérifié pour "${emailNormalized}"`);
+        console.log("==================================================");
+        return res.status(401).json({ error: "Compte non activé. Veuillez vérifier votre e-mail." });
+      }
+
+      console.log(`- bcrypt compare: Comparaison du mot de passe avec le hash enregistré...`);
       const isMatch = await bcrypt.compare(password, found.password || "");
+      console.log(`- résultat bcrypt: ${isMatch}`);
 
       if (!isMatch) {
-        console.warn(`[Rose Amour Admin Login Audit] Étape 5 : ÉCHEC -> Le mot de passe ne correspond pas au hash bcrypt enregistré.`);
+        console.warn(`[LOGIN FAILURE] Échoué : Mot de passe incorrect pour "${emailNormalized}"`);
+        console.log("==================================================");
         return res.status(401).json({ error: "Identifiants incorrects." });
       }
-
-      console.log(`[Rose Amour Admin Login Audit] Étape 5 : SUCCÈS -> Mot de passe validé avec succès pour ${emailNormalized} (${found.role})`);
 
       // Generate JWT Token
       const token = jwt.sign(
@@ -495,6 +519,10 @@ async function startServer() {
         process.env.JWT_SECRET || "fallback_secret_key_for_rose_amour_2026",
         { expiresIn: "24h" }
       );
+
+      console.log(`- JWT généré avec succès`);
+      console.log(`[LOGIN SUCCESS] Authentification réussie pour "${emailNormalized}" (${found.role})`);
+      console.log("==================================================");
 
       const { password: _, ...userWithoutPassword } = found;
 
@@ -506,7 +534,7 @@ async function startServer() {
         token
       });
     } catch (err: any) {
-      console.error(`[Rose Amour Admin Login Audit] EXCEPTION lors de la connexion :\n${err?.stack || String(err)}`);
+      console.error(`[LOGIN EXCEPTION] Erreur inattendue lors de la connexion :\n${err?.stack || String(err)}`);
       next(err);
     }
   });

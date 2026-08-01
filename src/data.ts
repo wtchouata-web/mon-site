@@ -3,16 +3,16 @@ import { User, Product, Sale, ConnectionLog, Dispute, Comment } from './types';
 // Seul et unique administrateur principal autorisé par défaut
 export const SEEDED_USERS: User[] = [
   {
-    id: 'admin_wilfried',
-    email: 'cybertest611@gmail.com',
-    name: 'Administrateur Principal',
+    id: 'admin_roseamour',
+    email: 'admin@roseamour.com',
+    name: 'Administrateur',
     role: 'admin',
-    whatsappNumber: '+237659228516',
+    whatsappNumber: '+237600000000',
     avatarUrl: 'https://images.unsplash.com/photo-1535713875002-d1d0cf377fde?auto=format&fit=crop&w=150&q=80',
     createdAt: '2026-06-13T12:00:00Z',
     city: 'Yaoundé',
-    gender: 'Femelle',
-    password: 'Wilfried11',
+    gender: 'homme',
+    password: 'wilfried11',
     isVerified: true
   }
 ];
