@@ -21,7 +21,7 @@ export class MockSocket {
         id: userId,
         name: "Mocked User",
         role,
-        email: "mocked@roseamour.com"
+        email: "client@rose-amour.cm"
       }
     };
     this.handshake = {

@@ -184,7 +184,7 @@ async function runMigration() {
           productId: s.productId,
           productTitle: s.productTitle,
           buyerName: s.buyerName || s.customerName || "Inconnu",
-          buyerEmail: s.buyerEmail || s.customerEmail || "inconnu@email.com",
+          buyerEmail: s.buyerEmail || s.customerEmail || "client@rose-amour.cm",
           customerName: s.customerName,
           customerEmail: s.customerEmail,
           amount: Number(s.amount || 0),

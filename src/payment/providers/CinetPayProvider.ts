@@ -47,7 +47,7 @@ export class CinetPayProvider implements PaymentProvider {
           customer_id: payload.userId || "anonymous",
           customer_name: payload.buyerName || "Client",
           customer_surname: "RoseAmour",
-          customer_email: payload.buyerEmail || "client@rose-amour.com",
+          customer_email: payload.buyerEmail || "client@rose-amour.cm",
           customer_phone_number: payload.phoneNumber || "000000000",
           customer_address: "Yaoundé",
           customer_city: "Yaoundé",

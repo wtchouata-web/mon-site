@@ -201,7 +201,7 @@ export class PaymentService {
           const invoiceNumber = `INV-${Date.now()}-${Math.floor(100 + Math.random() * 900)}`;
           const metadata: InvoiceBillingInfo = {
             billingName: context.userId ? `Utilisateur ${context.userId}` : "Client Rose Amour",
-            billingEmail: "client@rose-amour.com",
+            billingEmail: "client@rose-amour.cm",
             items: [
               {
                 description: `Paiement pour service ${payment.planType || "Abonnement/Boost"}`,
@@ -227,7 +227,7 @@ export class PaymentService {
           // C. Generate User Sales History (Historique Utilisateur)
           let productTitle = "Abonnement/Boost Rose Amour";
           let buyerName = "Client Rose Amour";
-          let buyerEmail = "client@rose-amour.com";
+          let buyerEmail = "client@rose-amour.cm";
 
           if (payment.productId) {
             const [product] = await tx
@@ -401,7 +401,7 @@ export class PaymentService {
       ? JSON.parse(invoice.metadata)
       : {
           billingName: "Client Rose Amour",
-          billingEmail: "client@rose-amour.com",
+          billingEmail: "client@rose-amour.cm",
           items: []
         };
 

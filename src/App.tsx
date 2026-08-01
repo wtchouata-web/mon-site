@@ -251,12 +251,17 @@ export default function App() {
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
     const verifyUserId = params.get('verify_user_id');
+    const activated = params.get('activated');
     const simulateEmail = params.get('email');
     const simulateUserId = params.get('user_id');
     const simulateName = params.get('name');
     const simulateInbox = params.get('simulate_inbox');
 
-    if (verifyUserId) {
+    if (activated === 'true') {
+      alert("Félicitations ! Votre compte Rose Amour a été activé avec succès. Vous pouvez maintenant vous connecter.");
+      setIsAuthModalOpen(true);
+      window.history.replaceState({}, document.title, window.location.pathname);
+    } else if (verifyUserId) {
       // Clean up local storage and parse
       const users: User[] = JSON.parse(localStorage.getItem('rose_amour_users') || '[]');
       const idx = users.findIndex(u => u.id === verifyUserId);

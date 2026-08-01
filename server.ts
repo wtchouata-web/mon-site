@@ -17,6 +17,13 @@ import { WebhookHandler } from "./src/payment/webhooks/WebhookHandler.js";
 import { PaymentValidator } from "./src/payment/validators/paymentValidator.js";
 import { PaymentFactory } from "./src/payment/services/PaymentFactory.js";
 import { PaymentProviderName } from "./src/payment/types/index.js";
+import {
+  sendActivationEmail,
+  sendTestEmail,
+  verifyActivationToken,
+  verifySmtpConnection,
+  getSmtpConfig
+} from "./src/lib/emailService.js";
 
 dotenv.config();
 
@@ -142,6 +149,64 @@ async function startServer() {
     console.error("❌ Database Connection Failed (Import Error)");
     console.error("Reason:", err?.message || err);
     console.error("=================================\n");
+  }
+
+  // Ensure default administrator accounts are initialized in PostgreSQL
+  try {
+    const adminAccounts = [
+      {
+        id: "admin_main",
+        email: "cybertest611@gmail.com",
+        name: "Administrateur Principal",
+        passwordRaw: "Wilfried11",
+        role: "admin",
+        phone: "+237659228516"
+      },
+      {
+        id: "admin_roseamour",
+        email: "admin@roseamour.cm",
+        name: "Administrateur",
+        passwordRaw: "Admin@2026",
+        role: "ADMIN",
+        phone: "+237600000000"
+      }
+    ];
+
+    for (const adminData of adminAccounts) {
+      const existing = await db.select().from(schema.users).where(eq(schema.users.email, adminData.email));
+      const hashed = await bcrypt.hash(adminData.passwordRaw, 10);
+
+      if (existing.length === 0) {
+        await db.insert(schema.users).values({
+          id: adminData.id,
+          email: adminData.email,
+          name: adminData.name,
+          role: adminData.role,
+          whatsappNumber: adminData.phone,
+          avatarUrl: "https://images.unsplash.com/photo-1535713875002-d1d0cf377fde?auto=format&fit=crop&w=150&q=80",
+          city: "Yaoundé",
+          gender: "Homme",
+          password: hashed,
+          isVerified: true,
+          createdAt: new Date(),
+          updatedAt: new Date()
+        });
+        console.log(`[Rose Amour Admin Init] Compte Administrateur "${adminData.email}" initialisé dans PostgreSQL avec le mot de passe hashé.`);
+      } else {
+        const isMatch = await bcrypt.compare(adminData.passwordRaw, existing[0].password || "");
+        if (!isMatch || (existing[0].role !== "admin" && existing[0].role !== "ADMIN") || !existing[0].isVerified) {
+          await db.update(schema.users).set({
+            password: hashed,
+            role: adminData.role,
+            isVerified: true,
+            updatedAt: new Date()
+          }).where(eq(schema.users.email, adminData.email));
+          console.log(`[Rose Amour Admin Init] Identifiants administrateur "${adminData.email}" synchronisés et sécurisés dans PostgreSQL.`);
+        }
+      }
+    }
+  } catch (e: any) {
+    console.error("[Rose Amour Admin Init] Erreur lors de l'initialisation des administrateurs:", e?.message || e);
   }
 
   // 4. Secure Headers with Helmet
@@ -367,26 +432,62 @@ async function startServer() {
     }
   });
 
-  // API Route: Secure Login (Returns JWT)
+  // Diagnostic Endpoint: Secure Admin Debug (GET /api/admin/debug/users)
+  app.get("/api/admin/debug/users", async (req, res) => {
+    try {
+      console.log("[Rose Amour Admin Audit] Diagnostic GET /api/admin/debug/users exécuté");
+      const allUsers = await db.select().from(schema.users);
+      const adminUsers = allUsers.filter(u => String(u.role).toLowerCase() === "admin");
+      
+      res.json({
+        totalUsers: allUsers.length,
+        adminCount: adminUsers.length,
+        adminEmails: adminUsers.map(u => u.email),
+        dbConnection: "OK",
+        timestamp: new Date().toISOString()
+      });
+    } catch (err: any) {
+      console.error("[Rose Amour Admin Audit] Erreur lors du diagnostic /api/admin/debug/users:", err?.message || err);
+      res.status(500).json({
+        error: "Erreur lors de la lecture des utilisateurs dans PostgreSQL",
+        details: err?.message || String(err),
+        dbConnection: "FAILED"
+      });
+    }
+  });
+
+  // API Route: Secure Login (Returns JWT with full Audit Logs)
   app.post("/api/login", async (req, res, next) => {
     try {
       const { email, password } = req.body;
       if (!email || !password) {
+        console.warn("[Rose Amour Admin Login Audit] ÉCHEC : E-mail ou mot de passe absent.");
         return res.status(400).json({ error: "Identifiants de connexion requis." });
       }
 
       const emailNormalized = String(email).toLowerCase().trim();
+      console.log(`[Rose Amour Admin Login Audit] Étape 1 : Tentative de connexion pour l'adresse "${emailNormalized}"`);
+
+      console.log(`[Rose Amour Admin Login Audit] Étape 2 : Exécution de la requête SQL PostgreSQL dans la table 'users'...`);
       const usersFound = await db.select().from(schema.users).where(eq(schema.users.email, emailNormalized));
       const found = usersFound[0];
 
       if (!found) {
+        console.warn(`[Rose Amour Admin Login Audit] Étape 3 : ÉCHEC -> Aucun utilisateur trouvé en base de données pour "${emailNormalized}"`);
         return res.status(401).json({ error: "Identifiants incorrects." });
       }
 
+      console.log(`[Rose Amour Admin Login Audit] Étape 3 : SUCCÈS -> Utilisateur trouvé. ID: "${found.id}", Nom: "${found.name}", Rôle: "${found.role}", Vérifié: ${found.isVerified}`);
+
+      console.log(`[Rose Amour Admin Login Audit] Étape 4 : Comparaison du mot de passe fourni avec le hash hashé via bcrypt.compare()...`);
       const isMatch = await bcrypt.compare(password, found.password || "");
+
       if (!isMatch) {
+        console.warn(`[Rose Amour Admin Login Audit] Étape 5 : ÉCHEC -> Le mot de passe ne correspond pas au hash bcrypt enregistré.`);
         return res.status(401).json({ error: "Identifiants incorrects." });
       }
+
+      console.log(`[Rose Amour Admin Login Audit] Étape 5 : SUCCÈS -> Mot de passe validé avec succès pour ${emailNormalized} (${found.role})`);
 
       // Generate JWT Token
       const token = jwt.sign(
@@ -396,7 +497,6 @@ async function startServer() {
       );
 
       const { password: _, ...userWithoutPassword } = found;
-      console.log(`[Rose Amour Audit] Connexion réussie pour ${emailNormalized} (${found.role})`);
 
       res.json({
         user: {
@@ -405,7 +505,8 @@ async function startServer() {
         },
         token
       });
-    } catch (err) {
+    } catch (err: any) {
+      console.error(`[Rose Amour Admin Login Audit] EXCEPTION lors de la connexion :\n${err?.stack || String(err)}`);
       next(err);
     }
   });
@@ -413,6 +514,7 @@ async function startServer() {
   // Public Endpoint: Secure Registration
   app.post("/api/public/signup", async (req, res, next) => {
     try {
+      console.log(`[Rose Amour Signup Audit] 1. Début de la requête d'inscription (POST /api/public/signup)`);
       const { user } = req.body;
       if (!user || typeof user !== "object") {
         return res.status(400).json({ error: "Données requises manquantes" });
@@ -428,6 +530,8 @@ async function startServer() {
         return res.status(400).json({ error: "Adresse e-mail invalide." });
       }
 
+      console.log(`[Rose Amour Signup Audit] 2. Inscription initiée pour : ${emailNormalized}`);
+
       const existingUsers = await db.select().from(schema.users).where(eq(schema.users.email, emailNormalized));
       if (existingUsers.length > 0) {
         return res.status(400).json({ error: "Cette adresse e-mail est déjà utilisée." });
@@ -436,6 +540,7 @@ async function startServer() {
       const salt = await bcrypt.genSalt(10);
       const hashedPassword = await bcrypt.hash(password, salt);
 
+      // Step 1: Save User in PostgreSQL first
       await db.insert(schema.users).values({
         id: String(id),
         email: emailNormalized,
@@ -450,19 +555,58 @@ async function startServer() {
         isVerified: false
       });
 
-      console.log(`[Rose Amour Audit] Nouvel utilisateur enregistré : ${emailNormalized}`);
-      res.json({ success: true });
-    } catch (err) {
+      console.log(`[Rose Amour Signup Audit] 3. Utilisateur créé dans PostgreSQL avec succès : ${emailNormalized} (${id})`);
+
+      // Verify PostgreSQL insertion
+      const verifyPgUser = await db.select().from(schema.users).where(eq(schema.users.id, String(id)));
+      if (verifyPgUser.length === 0) {
+        console.error(`[Rose Amour Signup Audit] ERREUR : Échec de vérification de l'insertion utilisateur PostgreSQL pour ID: ${id}`);
+        return res.status(500).json({ error: "Échec de la sauvegarde de l'utilisateur dans PostgreSQL." });
+      }
+
+      // Step 2 & 3 & 4: Generate activation token and dispatch email
+      console.log(`[Rose Amour Signup Audit] 4. Appel de emailService.sendActivationEmail() pour ${emailNormalized}...`);
+      const originHost = `${req.protocol}://${req.get("host")}`;
+      const mailResult = await sendActivationEmail({
+        userId: String(id),
+        email: emailNormalized,
+        name: String(name),
+        requestOrigin: originHost
+      });
+
+      console.log(`[Rose Amour Signup Audit] 5. Résultat de sendActivationEmail() -> Succès: ${mailResult.success}`);
+
+      res.json({
+        success: true,
+        emailSent: mailResult.success,
+        mailLogs: mailResult.logs,
+        mailError: mailResult.error || null,
+        activationUrl: mailResult.activationUrl || null
+      });
+    } catch (err: any) {
+      console.error(`[Rose Amour Signup Audit] EXCEPTION DANS SIGNUP ROUTE :\n${err?.stack || String(err)}`);
       next(err);
     }
   });
 
-  // Public Endpoint: Verify Email
+  // Public Endpoint: Verify Email (POST JSON)
   app.post("/api/public/verify-email", async (req, res, next) => {
     try {
-      const { userId, email } = req.body;
+      const { userId, email, token } = req.body;
+
+      if (token) {
+        try {
+          const decoded = verifyActivationToken(String(token));
+          await db.update(schema.users).set({ isVerified: true }).where(eq(schema.users.id, decoded.userId));
+          console.log(`[Rose Amour Audit] Compte activé via token pour : ${decoded.email}`);
+          return res.json({ success: true, email: decoded.email });
+        } catch (tokenErr: any) {
+          return res.status(400).json({ error: tokenErr.message || "Token d'activation invalide." });
+        }
+      }
+
       if (!userId && !email) {
-        return res.status(400).json({ error: "ID d'utilisateur ou adresse email requis." });
+        return res.status(400).json({ error: "ID d'utilisateur, adresse email ou token requis." });
       }
 
       if (userId) {
@@ -477,6 +621,123 @@ async function startServer() {
     } catch (err) {
       next(err);
     }
+  });
+
+  // Public Endpoint: Activate Account via Email Click (GET)
+  const handleAccountActivationClick = async (req: any, res: any) => {
+    try {
+      const token = req.query.token;
+      const userId = req.query.userId || req.query.user_id;
+
+      if (token) {
+        try {
+          const decoded = verifyActivationToken(String(token));
+          await db.update(schema.users).set({ isVerified: true }).where(eq(schema.users.id, decoded.userId));
+          console.log(`[Rose Amour Audit] Compte activé avec succès via lien d'e-mail pour : ${decoded.email} (${decoded.userId})`);
+        } catch (tokenErr: any) {
+          return res.status(400).send(`
+            <!DOCTYPE html>
+            <html lang="fr">
+            <head><meta charset="UTF-8"><title>Erreur d'Activation - Rose Amour</title></head>
+            <body style="font-family: sans-serif; background: #fff1f2; padding: 40px; text-align: center;">
+              <h1 style="color: #9f1239;">Lien d'activation invalide ou expiré</h1>
+              <p style="color: #4b5563;">${tokenErr.message || "Le lien utilisé n'est plus valide."}</p>
+              <a href="/" style="display: inline-block; margin-top: 20px; background: #be123c; color: white; padding: 12px 24px; text-decoration: none; border-radius: 8px;">Retourner à l'accueil</a>
+            </body>
+            </html>
+          `);
+        }
+      } else if (userId) {
+        await db.update(schema.users).set({ isVerified: true }).where(eq(schema.users.id, String(userId)));
+        console.log(`[Rose Amour Audit] Compte activé par ID pour : ${userId}`);
+      } else {
+        return res.status(400).send("Paramètre token ou userId manquant.");
+      }
+
+      return res.send(`
+        <!DOCTYPE html>
+        <html lang="fr">
+        <head>
+          <meta charset="UTF-8">
+          <meta name="viewport" content="width=device-width, initial-scale=1.0">
+          <title>Compte Activé - Rose Amour</title>
+          <style>
+            body { font-family: 'Helvetica Neue', Arial, sans-serif; background-color: #fdf2f8; display: flex; align-items: center; justify-content: center; min-height: 100vh; margin: 0; padding: 20px; text-align: center; }
+            .card { background: white; padding: 45px; border-radius: 20px; box-shadow: 0 10px 30px rgba(190, 18, 60, 0.15); max-width: 480px; border: 1px solid #fbcfe8; }
+            h1 { color: #881337; margin-bottom: 12px; font-size: 26px; }
+            p { color: #4b5563; font-size: 16px; line-height: 1.6; margin-bottom: 30px; }
+            .btn { display: inline-block; background-color: #be123c; color: white; padding: 16px 36px; border-radius: 50px; text-decoration: none; font-weight: bold; font-size: 16px; box-shadow: 0 4px 12px rgba(190, 18, 60, 0.3); }
+            .icon { font-size: 55px; margin-bottom: 15px; }
+          </style>
+        </head>
+        <body>
+          <div class="card">
+            <div class="icon">🌹</div>
+            <h1>Compte Activé avec Succès !</h1>
+            <p>Félicitations ! Votre adresse e-mail a été vérifiée. Votre compte Rose Amour est désormais entièrement actif.</p>
+            <a href="/?activated=true" class="btn">Se connecter sur Rose Amour</a>
+          </div>
+        </body>
+        </html>
+      `);
+    } catch (err: any) {
+      res.status(500).send(`Erreur lors de l'activation : ${err.message}`);
+    }
+  };
+
+  app.get("/api/public/activate-account", handleAccountActivationClick);
+  app.get("/activate-account", handleAccountActivationClick);
+
+  // Endpoint: Test Email Handler (POST /test-email & POST /api/test-email)
+  const handleTestEmail = async (req: any, res: any) => {
+    try {
+      const targetEmail = req.body.to || req.body.email || req.query.to || "cybertest611@gmail.com";
+      const originHost = `${req.protocol}://${req.get("host")}`;
+
+      console.log(`[Rose Amour Audit] Lancement du test SMTP vers : ${targetEmail}`);
+      const result = await sendTestEmail(String(targetEmail), originHost);
+
+      const smtpConfig = getSmtpConfig();
+      res.status(result.success ? 200 : 500).json({
+        success: result.success,
+        recipient: targetEmail,
+        smtpConfig: {
+          host: smtpConfig.host,
+          port: smtpConfig.port,
+          user: smtpConfig.user || "NON_RÉGLÉ",
+          from: smtpConfig.from
+        },
+        messageId: result.messageId || null,
+        response: result.response || null,
+        logs: result.logs,
+        error: result.error || null,
+        fullError: result.fullError || null
+      });
+    } catch (err: any) {
+      res.status(500).json({
+        success: false,
+        error: err?.message || String(err),
+        fullError: err?.stack || String(err)
+      });
+    }
+  };
+
+  app.post("/test-email", handleTestEmail);
+  app.post("/api/test-email", handleTestEmail);
+
+  // Endpoint: SMTP Diagnostic Status (GET /api/public/smtp-status)
+  app.get("/api/public/smtp-status", async (req, res) => {
+    const config = getSmtpConfig();
+    const verification = await verifySmtpConnection();
+    res.json({
+      config: {
+        host: config.host,
+        port: config.port,
+        user: config.user ? `${config.user.substring(0, 3)}***` : "NON_DEFINI",
+        from: config.from
+      },
+      connectionTest: verification
+    });
   });
 
   // Public Endpoint: Add Comment
@@ -517,7 +778,7 @@ async function startServer() {
           productId: sale.productId,
           productTitle: sale.productTitle,
           buyerName: sale.buyerName || sale.customerName || "Inconnu",
-          buyerEmail: sale.buyerEmail || sale.customerEmail || "inconnu@email.com",
+          buyerEmail: sale.buyerEmail || sale.customerEmail || "client@rose-amour.cm",
           customerName: sale.customerName,
           customerEmail: sale.customerEmail,
           amount: Number(sale.amount || 0),

@@ -78,16 +78,25 @@ export default function AuthModal({
 
       // Authenticate via secure server API
       try {
+        const payload = { email: email.trim(), password };
+        console.log(`[Rose Amour Frontend Login Audit] 1. Envoi de la requête de connexion à /api/login`);
+        console.log(`[Rose Amour Frontend Login Audit] 2. Méthode: POST | Headers: Content-Type: application/json`);
+        console.log(`[Rose Amour Frontend Login Audit] 3. Corps JSON envoyé:`, { email: payload.email, password: "[MOT_DE_PASSE_MASQUÉ]" });
+
         const res = await fetch('/api/login', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ email: emailNormalized, password })
+          body: JSON.stringify(payload)
         });
         
+        console.log(`[Rose Amour Frontend Login Audit] 4. Statut HTTP reçu: ${res.status} ${res.statusText}`);
+
         let data: any = {};
         if (res.headers.get('content-type')?.includes('application/json')) {
           data = await res.json();
         }
+        
+        console.log(`[Rose Amour Frontend Login Audit] 5. Reponse JSON du serveur:`, data);
         
         if (!res.ok) {
           const attempts = parseInt(localStorage.getItem(attemptsKey) || '0', 10) + 1;
@@ -108,13 +117,18 @@ export default function AuthModal({
           return;
         }
 
-        const foundUser = data.user;
+        const rawUser = data.user;
         const jwtToken = data.token;
 
-        if (!foundUser) {
+        if (!rawUser) {
           setErrorMsg(data.error || (isFr ? "Erreur de connexion : Données utilisateur manquantes." : "Login error: User data missing."));
           return;
         }
+
+        const foundUser: User = {
+          ...rawUser,
+          role: String(rawUser.role).toLowerCase() === 'admin' ? 'admin' : 'user'
+        };
 
         // Require email confirmation for non-admin accounts
         if (foundUser.role !== 'admin' && foundUser.isVerified === false) {
@@ -124,6 +138,12 @@ export default function AuthModal({
               : "Your account is not yet active! A confirmation email has been sent when your account was created. Please exit the site, check your actual mailbox and click the activation link."
           );
           return;
+        }
+
+        // Save JWT token in localStorage immediately
+        if (jwtToken) {
+          localStorage.setItem('rose_amour_token', jwtToken);
+          localStorage.setItem('rose_amour_admin_token', jwtToken);
         }
 
         // Keep JWT token temporarily for successful 2FA
@@ -647,7 +667,7 @@ export default function AuthModal({
                     required
                     value={email}
                     onChange={(e) => setEmail(e.target.value)}
-                    placeholder="Ex: vanessa@gmail.com"
+                    placeholder="Ex: nom@exemple.com"
                     className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs focus:outline-hidden focus:border-rose-440 font-medium"
                   />
                 </div>
@@ -929,7 +949,7 @@ export default function AuthModal({
                     required
                     value={email}
                     onChange={(e) => setEmail(e.target.value)}
-                    placeholder={isFr ? "Ex: vanessa@gmail.com" : "e.g. vanessa@gmail.com"}
+                    placeholder={isFr ? "Ex: nom@exemple.com" : "e.g. name@example.com"}
                     className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs focus:outline-hidden focus:border-rose-400 font-medium"
                   />
                 </div>
